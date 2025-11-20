@@ -4,6 +4,6 @@
 #include "stm32f4xx.h"
 
 void SSD_init(void);
-void SSD_update(int digitSelect, int value, int decimalPoint);
+void SSD_update(int digitSelect, int value, int base);
 
 #endif // SSD_ARRAY_H

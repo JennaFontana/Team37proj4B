@@ -1,5 +1,5 @@
 // ****************************************************************
-// * TEAM37: Jenna Fontana and Jein Park
+// * TEAM37: Jenna Fontana and Jane Park
 // * CPEG222 servo_main, 10/6/25
 // * NucleoF466RE CMSIS STM32F4xx example
 // ****************************************************************
@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include "potentiometer.h"
 #include <stdbool.h>
-#include "SSD_Array.h"
+#include "SSD_Array.h" 
 
 
 #define FREQUENCY   16000000UL // 16 MHz  
@@ -20,12 +20,18 @@
 
 #define IR_SENSOR_PORT   (GPIOC)
 #define IR_SENSOR1 (1)
+#define IR1_PORT (GPIOC)
 #define IR_SENSOR2 (2)
+#define IR2_PORT (GPIOC)
 #define IR_SENSOR3 (3)
+#define IR3_PORT (GPIOC)
 #define IR_SENSOR4 (4)
+#define IR4_PORT (GPIOC)
 
 uint32_t IRSensorReading = 0; // Variable to hold IR sensor readings
 
+volatile bool Firstpassed = false; 
+ 
 
 uint32_t pulse_width = 0; //removed volatile not used in an interrupt
 uint32_t pulse_width2 = 0;
@@ -118,14 +124,16 @@ void TIM3_IRQHandler(void) {
 		} else {
 			last_falling = TIM3->CCR2;
 			if (last_falling >= last_rising){
-				if (last_falling - last_rising < 1100) 
+				if (last_falling - last_rising < 1100){ 
 				pulse_width = last_falling - last_rising;
 				current_angle = (pulse_width - min_pulse_width)*360/(max_pulse_width - min_pulse_width);
-			} else
+				}
+			} else {
 			hall_pulse_width = (0xFFFF - last_rising) + last_falling + 1;
 			// Switch back to capture rising edge
 			TIM3->CCER &= ~TIM_CCER_CC2P; // Set to rising edge
 			waiting_for_falling = 0;
+			}
 		}
 	}
 }
@@ -133,15 +141,34 @@ void TIM3_IRQHandler(void) {
 // Timer that generates a 0.5 ms interrupt to update the SSD array every 2 milliseconds
 void TIM2_IRQHandler(void){
   if(TIM2->SR & TIM_SR_UIF){ // Check if the update interrupt flag is set
-    SSD_update(digitSelect, displayValue, 3); // Update the SSD with the current value
+
     digitSelect = (digitSelect + 1) % 4; // Cycle through digitSelect values 0 to 3
+
+	int val1= IRSensorReading & 0b0001; //sets to 0b000x
+	int val2= IRSensorReading & 0b0010; //sets to 0b00x0
+	int val3= IRSensorReading & 0b0100; //sets to 0b0x00
+	int val4= IRSensorReading & 0b1000; //sets to 0bx000
+
+	int value = 0;
+
+	if (!val1){
+		value = value + 1;
+	}
+	if (!val2){
+		value = value + 10;
+	}
+	if (!val3){
+		value = value + 100;
+	}
+	if (!val4){
+		value = value + 1000;
+	}
+	SSD_update(digitSelect, value, 0);
+	uart2_send_int32(val3);
     TIM2->SR &= ~TIM_SR_UIF; // Clear the update interrupt flag
   }
 }
 
-void SysTick_Handler(void) { // SysTick for writing to serial monitor
-	LineFollowing();
-}
 
 void IR_Init(void) {
 	RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN; // Enable GPIOB clock
@@ -151,59 +178,85 @@ void IR_Init(void) {
 void LineFollowing (void) {
 
     IRSensorReading = IR_SENSOR_PORT->IDR & 0x0F; // Read lower 4 bits for 4 IR sensors
-	uart2_send_string("Line following");
-    if (IRSensorReading == 0b0000 || IRSensorReading == 0b1111 ) { // All sensors see white
+	
+    if ( IRSensorReading == 0b1111 ) { // All sensors see white
         PAUSE = true;
 		servo3_angle_set(0);
 		servo1_angle_set(0);
-		uart2_send_string("Im paused\r\n");
+		
+
     } else if (IRSensorReading == 0b1001 ) { // in the middle
         PAUSE = false;
         FORWARD = true;
-		servo3_angle_set(-20);
-		servo1_angle_set(-20);
+		servo3_angle_set(-5);
+		servo1_angle_set(-7);
+	}
+	else if(IRSensorReading == 0b0000 && !Firstpassed) {
+		FORWARD = true; 
+		PAUSE = false;
+
+		while (((IR_SENSOR_PORT->IDR & 0x0F) == 0b0000) && !PAUSE) {
+        servo3_angle_set(-5);
+        servo1_angle_set(-7);
+    }
+		Firstpassed = true;	
+		uart2_send_string("Firstpoassed is true\r\n");
+	}
+	else if(IRSensorReading == 0b0000 && Firstpassed == true) {
+		PAUSE = true; 
+		FORWARD = false;
+		servo3_angle_set(0);
+		servo1_angle_set(0);
+		Firstpassed = false;
+
     } else if (IRSensorReading == 0b0011 || IRSensorReading == 0b0111) { // Slightly left
         PAUSE = false;
         FORWARD = true;
-		servo3_angle_set(-15);
-		servo1_angle_set(-20);
+		servo3_angle_set(-5);
+		servo1_angle_set(-8);
+
     } else if (IRSensorReading == 0b1100 || IRSensorReading == 0b1110 ) { // Slightly right
         PAUSE = false;
         FORWARD = true;
-		servo3_angle_set(-20);
-		servo1_angle_set(-15);
+		servo3_angle_set(-8);
+		servo1_angle_set(-5);
 	}
-	else {
-		uart2_send_int32(IRSensorReading);
-	}
-    //} else if ( IRSensorReading == 0b0001) { // Sharply left
-      //  PAUSE = false;
-       // FORWARD = true;
-       // servo3_angle_set(-30); // Sharp left
+    // else if ( IRSensorReading == 0b0001) { // Sharply left
+        //PAUSE = false;
+        //FORWARD = true;
+        //servo3_angle_set(-4);
+		//servo1_angle_set(-9);
+
     //} else if ( IRSensorReading == 0b1000) { // Sharply right
        // PAUSE = false;
-        //FORWARD = true;
-       // servo3_angle_set(30); // Sharp right
-    //} else {
-       // PAUSE = true; // Default to pause if unknown reading
-    //}
+       // FORWARD = true;
+       // servo3_angle_set(-9);
+		// servo1_angle_set(-4);
+
+    //else {
+      // uart2_send_int32(IRSensorReading);
+   //}
 }
-//}
+
+void SysTick_Handler(void) { 
+	IRSensorReading = IR_SENSOR_PORT->IDR & 0x0F;
+	if(!PAUSE) {
+		LineFollowing();
+	}
+}
+
 
 int main(void) {
 	UART2_Init();
-	SSD_init(); // Initialize SSD GPIO pins
 	PWM_Output_PC6_PC9_Init();
 	uart2_send_string("CPEG222 Standard Servo Demo Program!\r\n");
+	SSD_init();
 
-	SysTick_Config(16000000/2); // Configure SysTick for 500 millisecond interrupts
+	SysTick_Config(16000000/1000); 
 	IR_Init();
-	
-    
 
 	timer2_set(16, 500, 2); //1MHz, 1 tick == 1 microsecond, 500micros gives us .5ms
-	//timer3_set(16, 0xFFFF, 1);
-	//HallSensorInit();
+
 
   // 5. Configure external interrupt for the button (GPIOC)
   RCC->AHB1ENR |= RCC_AHB1ENR_GPIOCEN; //ENABLES GPIOC
@@ -216,27 +269,9 @@ int main(void) {
   NVIC_EnableIRQ(EXTI15_10_IRQn); // Enable EXTI line[15:10] interrupts in NVIC
   NVIC_SetPriority(EXTI15_10_IRQn, 3);    // Set priority for EXTI
 
-
-
-	//for (volatile int i = 0; i < 100000UL; ++i); // long delay to adjust the horn at 90 degrees
 	while (1) {
-		//LineFollowing();
-		//for (volatile int i = 0; i < 10000; ++i);
-		//while (FORWARD == true && PAUSE == false){
-			//servo3_angle_set(-1*(int)speed_angle);
-			//servo1_angle_set((int)speed_angle);
-		//}
-
-		//while (FORWARD == false && PAUSE == false){
-			//servo3_angle_set((int)speed_angle);
-			//servo1_angle_set(-1*(int)speed_angle);
-		//}
-
-		//while (PAUSE == true){
-		
-		//}
 	}
-
+	
 }
 
 
